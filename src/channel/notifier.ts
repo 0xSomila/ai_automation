@@ -1,3 +1,4 @@
+import { logger } from "../utils/logger.js";
 import { sendTemplate } from "./whatsapp.js";
 
 // Outbound notifications for the scheduled jobs (reminders, follow-up, etc.).
@@ -21,7 +22,11 @@ export class MemoryNotifier implements Notifier {
   public sent: Notification[] = [];
   async send(n: Notification): Promise<void> {
     this.sent.push(n);
-    console.log(`[notify:dev] -> ${n.to}: ${n.text}`);
+    logger.debug("Development notification recorded", {
+      templateName: n.templateName,
+      parameterCount: n.params.length,
+      textLength: n.text.length,
+    });
   }
 }
 

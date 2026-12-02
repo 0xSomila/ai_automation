@@ -8,6 +8,7 @@ import {
   reminderTemplateName,
   followupTemplateName,
 } from "./templates.js";
+import { logger } from "./utils/logger.js";
 
 // Scheduled job handlers, invoked by the n8n schedule workflows through the
 // /cron/* routes on the server. n8n stays pure triggers-and-transport; the
@@ -42,7 +43,10 @@ function formatInZone(iso: string, tz: string): { date: string; time: string } {
 // Reminders (hourly): confirmed engagements inside the reminder window with
 // reminder_sent_at null. Render the pack's *_reminder template, send, then stamp.
 // The stamp is the idempotency guard, so a second run in the same window sends nothing.
-export async function runReminders(deps: Deps, now = new Date()): Promise<CronResult> {
+export async function runReminders(
+  deps: Deps,
+  now = new Date(),
+): Promise<CronResult> {
   const result: CronResult = { sent: 0, skipped: 0, failed: 0 };
   const nowISO = now.toISOString();
 
@@ -53,7 +57,8 @@ export async function runReminders(deps: Deps, now = new Date()): Promise<CronRe
   for (const d of due) {
     try {
       const config = await getConfig(d.businessId);
-      const windowHours = config.booking.reminderHoursBefore ?? DEFAULT_REMINDER_HOURS;
+      const windowHours =
+        config.booking.reminderHoursBefore ?? DEFAULT_REMINDER_HOURS;
       const leadMs = Date.parse(d.startsAt) - Date.parse(nowISO);
       if (leadMs > windowHours * 36e5) {
         result.skipped++; // not yet inside this business's reminder window
@@ -75,7 +80,10 @@ export async function runReminders(deps: Deps, now = new Date()): Promise<CronRe
         date,
         time,
       };
-      const text = renderTemplate(loadTemplate(config.vertical, templateName), vars);
+      const text = renderTemplate(
+        loadTemplate(config.vertical, templateName),
+        vars,
+      );
 
       await deps.notifier.send({
         to: d.customerPhone,
@@ -86,7 +94,10 @@ export async function runReminders(deps: Deps, now = new Date()): Promise<CronRe
       await deps.store.markReminderSent(d.engagementId, nowISO);
       result.sent++;
     } catch (e) {
-      console.error(`reminder failed for engagement ${d.engagementId}:`, (e as Error).message);
+      logger.error("Reminder delivery failed", {
+        engagementId: d.engagementId,
+        error: e instanceof Error ? e.message : "Unknown error",
+      });
       result.failed++;
     }
   }
@@ -96,7 +107,10 @@ export async function runReminders(deps: Deps, now = new Date()): Promise<CronRe
 
 // Follow-up (daily): past confirmed/completed engagements with no follow-up sent.
 // Render the pack's *_followup template, send, stamp followup_sent_at.
-export async function runFollowup(deps: Deps, now = new Date()): Promise<CronResult> {
+export async function runFollowup(
+  deps: Deps,
+  now = new Date(),
+): Promise<CronResult> {
   const result: CronResult = { sent: 0, skipped: 0, failed: 0 };
   const nowISO = now.toISOString();
   const due = await deps.store.dueFollowups(nowISO);
@@ -120,7 +134,10 @@ export async function runFollowup(deps: Deps, now = new Date()): Promise<CronRes
         service: d.service ?? "visit",
         business: config.practice.name,
       };
-      const text = renderTemplate(loadTemplate(config.vertical, templateName), vars);
+      const text = renderTemplate(
+        loadTemplate(config.vertical, templateName),
+        vars,
+      );
       await deps.notifier.send({
         to: d.customerPhone,
         text,
@@ -130,7 +147,10 @@ export async function runFollowup(deps: Deps, now = new Date()): Promise<CronRes
       await deps.store.markFollowupSent(d.engagementId, nowISO);
       result.sent++;
     } catch (e) {
-      console.error(`followup failed for engagement ${d.engagementId}:`, (e as Error).message);
+      logger.error("Follow-up delivery failed", {
+        engagementId: d.engagementId,
+        error: e instanceof Error ? e.message : "Unknown error",
+      });
       result.failed++;
     }
   }
@@ -156,7 +176,10 @@ export async function runReactivation(deps: Deps): Promise<CronResult> {
         result.skipped++; // vertical has no reactivation template
         continue;
       }
-      const vars = { name: d.customerName ?? "there", business: config.practice.name };
+      const vars = {
+        name: d.customerName ?? "there",
+        business: config.practice.name,
+      };
       const text = renderTemplate(body, vars);
       await deps.notifier.send({
         to: d.customerPhone,
@@ -167,7 +190,10 @@ export async function runReactivation(deps: Deps): Promise<CronResult> {
       await deps.store.markReactivated(d.customerId, nowISO);
       result.sent++;
     } catch (e) {
-      console.error(`reactivation failed for customer ${d.customerId}:`, (e as Error).message);
+      logger.error("Reactivation delivery failed", {
+        customerId: d.customerId,
+        error: e instanceof Error ? e.message : "Unknown error",
+      });
       result.failed++;
     }
   }
@@ -213,7 +239,10 @@ export async function runWaitlist(deps: Deps): Promise<CronResult> {
       await deps.store.markWaitlistNotified(w.engagementId, nowISO);
       result.sent++;
     } catch (e) {
-      console.error(`waitlist failed for engagement ${w.engagementId}:`, (e as Error).message);
+      logger.error("Waitlist notification failed", {
+        engagementId: w.engagementId,
+        error: e instanceof Error ? e.message : "Unknown error",
+      });
       result.failed++;
     }
   }

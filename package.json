@@ -2,7 +2,9 @@
   "name": "c7-automation-os",
   "version": "0.1.0",
   "private": true,
-  "engines": { "node": "22.x" },
+  "engines": {
+    "node": "22.x"
+  },
   "type": "module",
   "description": "C7 AI receptionist. One engine, many verticals. Model on the Claude Messages API.",
   "scripts": {
@@ -36,9 +38,10 @@
     "@anthropic-ai/sdk": "^0.40.1",
     "@supabase/supabase-js": "^2.45.4",
     "@vercel/functions": "^3.11.3",
+    "chalk": "^6.0.1",
     "dotenv": "^16.4.5",
     "express": "^4.19.2",
-    "googleapis": "^144.0.0",
+    "googleapis": "^190.0.0",
     "tsx": "^4.19.1"
   },
   "devDependencies": {

@@ -8,9 +8,19 @@ import { MemoryStore } from "./db/memory.js";
 import { MemoryBackend } from "./booking/memory.js";
 import { parseInbound, sendText, verifySignature } from "./channel/whatsapp.js";
 import { getConfig, resolveBusiness } from "./config/store.js";
-import { dispatchPractitionerNotices, runPractitionerUpdates } from "./practitioner.js";
+import {
+  dispatchPractitionerNotices,
+  runPractitionerUpdates,
+} from "./practitioner.js";
 import { MemoryNotifier, WhatsAppNotifier } from "./channel/notifier.js";
-import { runReminders, runFollowup, runReactivation, runWaitlist, type CronResult } from "./cron.js";
+import {
+  runReminders,
+  runFollowup,
+  runReactivation,
+  runWaitlist,
+  type CronResult,
+} from "./cron.js";
+import { logger } from "./utils/logger.js";
 
 // Choose real implementations when their env is set, else dev stubs.
 async function buildDeps(): Promise<Deps> {
@@ -22,8 +32,12 @@ async function buildDeps(): Promise<Deps> {
     store = new MemoryStore();
   }
   let backend;
-  if (process.env.GOOGLE_CALENDAR_ID || process.env.GOOGLE_SERVICE_ACCOUNT_JSON) {
-    const { GoogleCalendarBackend } = await import("./booking/googleCalendar.js");
+  if (
+    process.env.GOOGLE_CALENDAR_ID ||
+    process.env.GOOGLE_SERVICE_ACCOUNT_JSON
+  ) {
+    const { GoogleCalendarBackend } =
+      await import("./booking/googleCalendar.js");
     backend = new GoogleCalendarBackend();
   } else {
     backend = new MemoryBackend();
@@ -40,11 +54,17 @@ const DEFAULT_SLUG = process.env.DEFAULT_CLIENT_SLUG || "meridian";
 const app = express();
 app.get("/", (_req, res) => res.redirect("/dashboard/"));
 // Capture the exact raw body so the Meta HMAC signature can be verified over it.
-app.use(express.json({ verify: (req, _res, buf) => ((req as any).rawBody = buf) }));
+app.use(
+  express.json({ verify: (req, _res, buf) => ((req as any).rawBody = buf) }),
+);
 app.use("/dashboard", dashboardRouter());
 
 app.get("/privacy/meridian-booking-pilot", (_req, res) => {
-  res.sendFile(fileURLToPath(new URL("../public/privacy/meridian-booking-pilot.html", import.meta.url)));
+  res.sendFile(
+    fileURLToPath(
+      new URL("../public/privacy/meridian-booking-pilot.html", import.meta.url),
+    ),
+  );
 });
 
 // Meta webhook verification handshake.
@@ -53,9 +73,14 @@ app.get("/webhook", (req, res) => {
   const token = req.query["hub.verify_token"];
   const challenge = req.query["hub.challenge"];
   const expectedToken = process.env.WHATSAPP_VERIFY_TOKEN;
-  const verified = Boolean(expectedToken) && token === expectedToken && typeof challenge === "string";
+  const verified =
+    Boolean(expectedToken) &&
+    token === expectedToken &&
+    typeof challenge === "string";
   if (mode === "subscribe") {
-    console.info(`[whatsapp] ${new Date().toISOString()} webhook verification ${verified ? "accepted" : "rejected"}`);
+    logger.info("WhatsApp webhook verification", {
+      verified,
+    });
   }
   if (mode === "subscribe" && verified) {
     return res.status(200).send(challenge);
@@ -96,26 +121,40 @@ async function processInbound(body: unknown): Promise<void> {
     stage = "send";
     try {
       await sendText(inbound.from, reply);
-      console.info(`[whatsapp] reply accepted elapsedMs=${Math.round(performance.now() - started)}`);
+      logger.info("WhatsApp reply accepted", {
+        elapsedMs: Math.round(performance.now() - started),
+      });
       stage = "practitioner";
     } finally {
       await dispatchPractitionerNotices(deps, await getConfig(slug), 3);
     }
   } catch (e) {
-    console.error(`inbound error: stage=${stage} elapsedMs=${Math.round(performance.now() - started)}`, (e as Error).message);
+    logger.error("Inbound processing failed", {
+      stage,
+      elapsedMs: Math.round(performance.now() - started),
+      error: e instanceof Error ? e.message : "Unknown error",
+    });
     if (failureRecipient) {
       try {
-        await sendText(failureRecipient, "I couldn't confirm that request. Please check your appointments before trying again, or contact the practice for help.");
+        await sendText(
+          failureRecipient,
+          "I couldn't confirm that request. Please check your appointments before trying again, or contact the practice for help.",
+        );
       } catch {
-        console.error("[whatsapp] could not deliver request failure notice");
+        logger.error("Could not deliver customer failure notice");
       }
     }
   }
 }
 
 app.post("/webhook", (req, res) => {
-  if (!process.env.WHATSAPP_APP_SECRET ||
-      !verifySignature((req as any).rawBody ?? "", req.header("x-hub-signature-256"))) {
+  if (
+    !process.env.WHATSAPP_APP_SECRET ||
+    !verifySignature(
+      (req as any).rawBody ?? "",
+      req.header("x-hub-signature-256"),
+    )
+  ) {
     return res.sendStatus(401);
   }
   // Vercel must retain the invocation after Meta's immediate acknowledgement.
@@ -146,10 +185,17 @@ app.post("/cron/:job", async (req, res) => {
   try {
     const deps = await buildDeps();
     const result = await job(deps);
-    await deps.store.recordCronRun(req.params.job, result, new Date().toISOString());
+    await deps.store.recordCronRun(
+      req.params.job,
+      result,
+      new Date().toISOString(),
+    );
     return res.status(200).json({ ok: true, result });
   } catch (e) {
-    console.error(`cron ${req.params.job} failed:`, (e as Error).message);
+    logger.error("Cron job failed", {
+      job: req.params.job,
+      error: e instanceof Error ? e.message : "Unknown error",
+    });
     return res.status(500).json({ ok: false, error: "cron_failed" });
   }
 });
@@ -157,19 +203,25 @@ app.post("/cron/:job", async (req, res) => {
 // Lightweight observability: recent scheduled-job runs. Secret-guarded like /cron/*.
 app.get("/ops/summary", async (req, res) => {
   const expected = process.env.N8N_WEBHOOK_SECRET;
-  if (!expected || req.header("x-c7-secret") !== expected) return res.sendStatus(401);
+  if (!expected || req.header("x-c7-secret") !== expected)
+    return res.sendStatus(401);
   try {
     const deps = await buildDeps();
     const runs = await deps.store.recentCronRuns(50);
     return res.status(200).json({ ok: true, runs });
   } catch (e) {
-    console.error("ops summary failed:", (e as Error).message);
+    logger.error("Operations summary failed", {
+      error: e instanceof Error ? e.message : "Unknown error",
+    });
     return res.status(500).json({ ok: false, error: "ops_failed" });
   }
 });
 
 app.get("/healthz", (_req, res) => res.status(200).json({ ok: true }));
 
-const port = Number(process.env.PORT || 3000);
-if (!process.env.VERCEL) app.listen(port, () => console.log(`Automation OS webhook on :${port}`));
+const port = Number(process.env.PORT || 3001);
+if (!process.env.VERCEL)
+  app.listen(port, () =>
+    logger.success(`Automation OS listening on port :${port}`),
+  );
 export default app;
