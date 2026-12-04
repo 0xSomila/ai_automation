@@ -14,7 +14,7 @@ cp .env.example .env        # put your ANTHROPIC_API_KEY in
 npm run chat
 ```
 
-This runs the brain against an in-memory store and an in-memory calendar seeded from `clients/meridian.json` (a fictional physio practice). Type messages and watch it qualify, check availability and book, running the real tool loop. This is the loop you harden before wiring any channel.
+Without Supabase credentials, this runs the brain against an in-memory store and an in-memory calendar seeded from `clients/meridian.json` (a fictional physio practice). With `SUPABASE_URL` and `SUPABASE_SERVICE_KEY` configured, chat messages and bookings persist through the Supabase store; the calendar remains in memory. Type messages and watch it qualify, check availability and book, running the real tool loop. This is the loop you harden before wiring any channel.
 
 ## What is here
 
