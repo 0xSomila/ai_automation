@@ -75,15 +75,48 @@ export interface DueWaitlist {
 // The Core only knows this interface. Dev uses the in-memory store; prod
 // uses the Supabase store. Swapping them changes nothing in the brain.
 export interface Store {
-  dailyAppointments(businessId: string, startISO: string, endISO: string): Promise<Engagement[]>;
-  enqueuePractitionerDaily(businessId: string, recipient: string, date: string, expiresAt: string, parts: Record<string, unknown>[]): Promise<void>;
-  claimPractitionerNotice(businessId: string): Promise<PractitionerNotice | null>;
-  finishPractitionerNotice(id: string, leaseToken: string, sent: boolean): Promise<void>;
+  dailyAppointments(
+    businessId: string,
+    startISO: string,
+    endISO: string,
+  ): Promise<Engagement[]>;
+  enqueuePractitionerDaily(
+    businessId: string,
+    recipient: string,
+    date: string,
+    expiresAt: string,
+    parts: Record<string, unknown>[],
+  ): Promise<void>;
+  claimPractitionerNotice(
+    businessId: string,
+  ): Promise<PractitionerNotice | null>;
+  finishPractitionerNotice(
+    id: string,
+    leaseToken: string,
+    sent: boolean,
+  ): Promise<void>;
   getOrCreateCustomer(businessId: string, waPhone: string): Promise<Customer>;
-  getOrCreateConversation(businessId: string, customerId: string): Promise<string>;
+  getOrCreateConversation(
+    businessId: string,
+    customerId: string,
+  ): Promise<string>;
   getHistory(conversationId: string): Promise<Message[]>;
   appendMessage(conversationId: string, m: Message): Promise<void>;
   createEngagement(e: Omit<Engagement, "id">): Promise<Engagement>;
+
+  claimBookingHold(input: BookingHoldInput): Promise<BookingHold | null>;
+
+  confirmBookingHold(
+    holdId: string,
+    leaseToken: string,
+    engagementId: string,
+  ): Promise<boolean>;
+  releaseBookingHold(
+    holdId: string,
+    leaseToken: string,
+  ): Promise<boolean>;
+  releaseEngagementHold(engagementId: string): Promise<boolean>;
+  
   // Dedupe inbound webhooks. Returns true the first time a provider message id
   // is seen (safe to process), false if it was already handled.
   claimMessage(businessId: string, providerMessageId: string): Promise<boolean>;
@@ -93,8 +126,15 @@ export interface Store {
   markReminderSent(engagementId: string, atISO: string): Promise<void>;
 
   // Booking lifecycle (reschedule, cancel, waitlist).
-  findEngagementByReference(businessId: string, reference: string): Promise<Engagement | null>;
-  upcomingBookings(businessId: string, customerId: string, nowISO: string): Promise<Engagement[]>;
+  findEngagementByReference(
+    businessId: string,
+    reference: string,
+  ): Promise<Engagement | null>;
+  upcomingBookings(
+    businessId: string,
+    customerId: string,
+    nowISO: string,
+  ): Promise<Engagement[]>;
   updateEngagement(id: string, patch: Partial<Engagement>): Promise<void>;
 
   // Follow-up (daily): past confirmed/completed engagements with no follow-up sent.
@@ -103,7 +143,10 @@ export interface Store {
 
   // Reactivation (weekly): customers whose last engagement is older than dormantDays,
   // with nothing upcoming, not already reactivated inside the window.
-  dueReactivations(nowISO: string, dormantDays: number): Promise<DueReactivation[]>;
+  dueReactivations(
+    nowISO: string,
+    dormantDays: number,
+  ): Promise<DueReactivation[]>;
   markReactivated(customerId: string, atISO: string): Promise<void>;
 
   // Waitlist: entries not yet notified, for the safety-net scan.
@@ -111,10 +154,17 @@ export interface Store {
   markWaitlistNotified(engagementId: string, atISO: string): Promise<void>;
 
   // Covers resource model: confirmed reservations on a date, to sum against capacity.
-  reservationsOn(businessId: string, dateISO: string): Promise<ReservationLoad[]>;
+  reservationsOn(
+    businessId: string,
+    dateISO: string,
+  ): Promise<ReservationLoad[]>;
 
   // Observability: record each scheduled-job run and read the recent ones.
-  recordCronRun(job: string, result: CronRunResult, atISO: string): Promise<void>;
+  recordCronRun(
+    job: string,
+    result: CronRunResult,
+    atISO: string,
+  ): Promise<void>;
   recentCronRuns(limit: number): Promise<CronRun[]>;
 }
 
@@ -133,4 +183,17 @@ export interface CronRunResult {
 export interface CronRun extends CronRunResult {
   job: string;
   ranAt: string;
+}
+
+export interface BookingHold {
+  id: string;
+  leaseToken: string;
+  expiresAt: string;
+}
+
+export interface BookingHoldInput {
+  businessId: string;
+  resource: string;
+  startsAt: string;
+  endsAt: string;
 }

@@ -13,9 +13,12 @@ import type {
   ReservationLoad,
   Store,
   PractitionerNotice,
+  BookingHold,
+  BookingHoldInput,
 } from "./types.js";
 
-const BOOKING_COLUMNS = "id, business_id, customer_id, kind, service, starts_at, duration_min, status, reference, backend_event_id, payload";
+const BOOKING_COLUMNS =
+  "id, business_id, customer_id, kind, service, starts_at, duration_min, status, reference, backend_event_id, payload";
 
 function rowToEngagement(row: any): Engagement {
   return {
@@ -50,52 +53,108 @@ export class SupabaseStore implements Store {
   private db: SupabaseClient;
 
   constructor() {
-    this.db = createSupabaseServerClient(process.env.SUPABASE_URL!, process.env.SUPABASE_SERVICE_KEY!);
+    this.db = createSupabaseServerClient(
+      process.env.SUPABASE_URL!,
+      process.env.SUPABASE_SERVICE_KEY!,
+    );
   }
 
-  async dailyAppointments(businessId: string, startISO: string, endISO: string): Promise<Engagement[]> {
-    const { data, error } = await this.db.from("engagements").select(BOOKING_COLUMNS)
-      .eq("business_id", businessId).eq("kind", "appointment").eq("status", "confirmed")
-      .gte("starts_at", startISO).lt("starts_at", endISO).order("starts_at").order("id");
+  async dailyAppointments(
+    businessId: string,
+    startISO: string,
+    endISO: string,
+  ): Promise<Engagement[]> {
+    const { data, error } = await this.db
+      .from("engagements")
+      .select(BOOKING_COLUMNS)
+      .eq("business_id", businessId)
+      .eq("kind", "appointment")
+      .eq("status", "confirmed")
+      .gte("starts_at", startISO)
+      .lt("starts_at", endISO)
+      .order("starts_at")
+      .order("id");
     if (error) throw error;
     return (data ?? []).map(rowToEngagement);
   }
 
-  async enqueuePractitionerDaily(businessId: string, recipient: string, date: string, expiresAt: string, parts: Record<string, unknown>[]): Promise<void> {
+  async enqueuePractitionerDaily(
+    businessId: string,
+    recipient: string,
+    date: string,
+    expiresAt: string,
+    parts: Record<string, unknown>[],
+  ): Promise<void> {
     const { error } = await this.db.rpc("enqueue_practitioner_daily", {
-      business_slug: businessId, recipient_phone: recipient, local_date: date, expiry: expiresAt, parts,
+      business_slug: businessId,
+      recipient_phone: recipient,
+      local_date: date,
+      expiry: expiresAt,
+      parts,
     });
     if (error) throw error;
   }
 
-  async claimPractitionerNotice(businessId: string): Promise<PractitionerNotice | null> {
-    const { data, error } = await this.db.rpc("claim_practitioner_notice", { business_slug: businessId });
+  async claimPractitionerNotice(
+    businessId: string,
+  ): Promise<PractitionerNotice | null> {
+    const { data, error } = await this.db.rpc("claim_practitioner_notice", {
+      business_slug: businessId,
+    });
     if (error) throw error;
     const row = data?.[0];
-    return row ? {
-      id: row.id, businessId: row.business_id, recipient: row.recipient, kind: row.kind,
-      payload: row.payload, createdAt: row.created_at, leaseToken: row.lease_token,
-    } : null;
+    return row
+      ? {
+          id: row.id,
+          businessId: row.business_id,
+          recipient: row.recipient,
+          kind: row.kind,
+          payload: row.payload,
+          createdAt: row.created_at,
+          leaseToken: row.lease_token,
+        }
+      : null;
   }
 
-  async finishPractitionerNotice(id: string, leaseToken: string, sent: boolean): Promise<void> {
-    const { error } = await this.db.rpc("finish_practitioner_notice", { notice_id: id, claim_token: leaseToken, accepted: sent });
+  async finishPractitionerNotice(
+    id: string,
+    leaseToken: string,
+    sent: boolean,
+  ): Promise<void> {
+    const { error } = await this.db.rpc("finish_practitioner_notice", {
+      notice_id: id,
+      claim_token: leaseToken,
+      accepted: sent,
+    });
     if (error) throw error;
   }
 
-  async getOrCreateCustomer(businessId: string, waPhone: string): Promise<Customer> {
+  async getOrCreateCustomer(
+    businessId: string,
+    waPhone: string,
+  ): Promise<Customer> {
     const { data, error } = await this.db
       .from("customers")
-      .upsert({ business_id: businessId, wa_phone: waPhone, last_seen: new Date().toISOString() }, {
-        onConflict: "business_id,wa_phone",
-      })
+      .upsert(
+        {
+          business_id: businessId,
+          wa_phone: waPhone,
+          last_seen: new Date().toISOString(),
+        },
+        {
+          onConflict: "business_id,wa_phone",
+        },
+      )
       .select("id, wa_phone, name")
       .single();
     if (error) throw error;
     return { id: data.id, waPhone: data.wa_phone, name: data.name };
   }
 
-  async getOrCreateConversation(businessId: string, customerId: string): Promise<string> {
+  async getOrCreateConversation(
+    businessId: string,
+    customerId: string,
+  ): Promise<string> {
     const { data: open } = await this.db
       .from("conversations")
       .select("id")
@@ -123,13 +182,20 @@ export class SupabaseStore implements Store {
     if (error) throw error;
     return (data ?? [])
       .filter((m) => m.role === "user" || m.role === "assistant")
-      .map((m) => ({ role: m.role as "user" | "assistant", content: m.content }));
+      .map((m) => ({
+        role: m.role as "user" | "assistant",
+        content: m.content,
+      }));
   }
 
   async appendMessage(conversationId: string, m: Message): Promise<void> {
     const { error } = await this.db
       .from("messages")
-      .insert({ conversation_id: conversationId, role: m.role, content: m.content });
+      .insert({
+        conversation_id: conversationId,
+        role: m.role,
+        content: m.content,
+      });
     if (error) throw error;
   }
 
@@ -156,21 +222,34 @@ export class SupabaseStore implements Store {
     return { ...e, id: data.id };
   }
 
-  async claimMessage(businessId: string, providerMessageId: string): Promise<boolean> {
+  async claimMessage(
+    businessId: string,
+    providerMessageId: string,
+  ): Promise<boolean> {
     const { error } = await this.db
       .from("processed_messages")
-      .insert({ provider_message_id: providerMessageId, business_id: businessId });
+      .insert({
+        provider_message_id: providerMessageId,
+        business_id: businessId,
+      });
     if (!error) return true;
     // 23505 = unique_violation: already processed.
     if ((error as { code?: string }).code === "23505") return false;
     throw error;
   }
 
-  async dueReminders(nowISO: string, windowHours: number): Promise<DueReminder[]> {
-    const until = new Date(Date.parse(nowISO) + windowHours * 36e5).toISOString();
+  async dueReminders(
+    nowISO: string,
+    windowHours: number,
+  ): Promise<DueReminder[]> {
+    const until = new Date(
+      Date.parse(nowISO) + windowHours * 36e5,
+    ).toISOString();
     const { data, error } = await this.db
       .from("engagements")
-      .select("id, business_id, service, starts_at, duration_min, customers(wa_phone, name)")
+      .select(
+        "id, business_id, service, starts_at, duration_min, customers(wa_phone, name)",
+      )
       .eq("status", "confirmed")
       .is("reminder_sent_at", null)
       .gte("starts_at", nowISO)
@@ -211,8 +290,13 @@ export class SupabaseStore implements Store {
     return data ? rowToEngagement(data) : null;
   }
 
-  async upcomingBookings(businessId: string, customerId: string, nowISO: string): Promise<Engagement[]> {
-    const { data, error } = await this.db.from("engagements")
+  async upcomingBookings(
+    businessId: string,
+    customerId: string,
+    nowISO: string,
+  ): Promise<Engagement[]> {
+    const { data, error } = await this.db
+      .from("engagements")
       .select(BOOKING_COLUMNS)
       .eq("business_id", businessId)
       .eq("customer_id", customerId)
@@ -224,25 +308,36 @@ export class SupabaseStore implements Store {
     return (data ?? []).map(rowToEngagement);
   }
 
-  async updateEngagement(id: string, patch: Partial<Engagement>): Promise<void> {
+  async updateEngagement(
+    id: string,
+    patch: Partial<Engagement>,
+  ): Promise<void> {
     const row: Record<string, unknown> = {};
     if ("status" in patch) row.status = patch.status;
     if ("service" in patch) row.service = patch.service;
     if ("startsAt" in patch) row.starts_at = patch.startsAt;
     if ("durationMin" in patch) row.duration_min = patch.durationMin;
     if ("backendEventId" in patch) row.backend_event_id = patch.backendEventId;
-    if ("reminderSentAt" in patch) row.reminder_sent_at = patch.reminderSentAt ?? null;
-    if ("followupSentAt" in patch) row.followup_sent_at = patch.followupSentAt ?? null;
-    if ("waitlistNotifiedAt" in patch) row.waitlist_notified_at = patch.waitlistNotifiedAt ?? null;
+    if ("reminderSentAt" in patch)
+      row.reminder_sent_at = patch.reminderSentAt ?? null;
+    if ("followupSentAt" in patch)
+      row.followup_sent_at = patch.followupSentAt ?? null;
+    if ("waitlistNotifiedAt" in patch)
+      row.waitlist_notified_at = patch.waitlistNotifiedAt ?? null;
     if (Object.keys(row).length === 0) return;
-    const { error } = await this.db.from("engagements").update(row).eq("id", id);
+    const { error } = await this.db
+      .from("engagements")
+      .update(row)
+      .eq("id", id);
     if (error) throw error;
   }
 
   async dueFollowups(nowISO: string): Promise<DueMessage[]> {
     const { data, error } = await this.db
       .from("engagements")
-      .select("id, business_id, service, starts_at, duration_min, customers(wa_phone, name)")
+      .select(
+        "id, business_id, service, starts_at, duration_min, customers(wa_phone, name)",
+      )
       .in("status", ["confirmed", "completed"])
       .is("followup_sent_at", null)
       .lt("starts_at", nowISO);
@@ -258,8 +353,13 @@ export class SupabaseStore implements Store {
     if (error) throw error;
   }
 
-  async dueReactivations(nowISO: string, dormantDays: number): Promise<DueReactivation[]> {
-    const cutoff = new Date(Date.parse(nowISO) - dormantDays * 864e5).toISOString();
+  async dueReactivations(
+    nowISO: string,
+    dormantDays: number,
+  ): Promise<DueReactivation[]> {
+    const cutoff = new Date(
+      Date.parse(nowISO) - dormantDays * 864e5,
+    ).toISOString();
     // Candidate customers not reactivated inside the window.
     const { data: customers, error: cErr } = await this.db
       .from("customers")
@@ -318,7 +418,10 @@ export class SupabaseStore implements Store {
       .filter((d) => d.customerPhone);
   }
 
-  async markWaitlistNotified(engagementId: string, atISO: string): Promise<void> {
+  async markWaitlistNotified(
+    engagementId: string,
+    atISO: string,
+  ): Promise<void> {
     const { error } = await this.db
       .from("engagements")
       .update({ waitlist_notified_at: atISO })
@@ -326,8 +429,13 @@ export class SupabaseStore implements Store {
     if (error) throw error;
   }
 
-  async reservationsOn(businessId: string, dateISO: string): Promise<ReservationLoad[]> {
-    const dayEnd = new Date(Date.parse(`${dateISO}T00:00:00`) + 864e5).toISOString();
+  async reservationsOn(
+    businessId: string,
+    dateISO: string,
+  ): Promise<ReservationLoad[]> {
+    const dayEnd = new Date(
+      Date.parse(`${dateISO}T00:00:00`) + 864e5,
+    ).toISOString();
     const { data, error } = await this.db
       .from("engagements")
       .select("starts_at, party, duration_min")
@@ -344,10 +452,20 @@ export class SupabaseStore implements Store {
     }));
   }
 
-  async recordCronRun(job: string, result: CronRunResult, atISO: string): Promise<void> {
+  async recordCronRun(
+    job: string,
+    result: CronRunResult,
+    atISO: string,
+  ): Promise<void> {
     const { error } = await this.db
       .from("cron_runs")
-      .insert({ job, sent: result.sent, skipped: result.skipped, failed: result.failed, ran_at: atISO });
+      .insert({
+        job,
+        sent: result.sent,
+        skipped: result.skipped,
+        failed: result.failed,
+        ran_at: atISO,
+      });
     if (error) throw error;
   }
 
@@ -365,5 +483,56 @@ export class SupabaseStore implements Store {
       failed: r.failed ?? 0,
       ranAt: r.ran_at,
     }));
+  }
+
+  async claimBookingHold(input: BookingHoldInput): Promise<BookingHold | null> {
+    const { data, error } = await this.db.rpc("claim_booking_hold", {
+      business_slug: input.businessId,
+      booking_resource: input.resource,
+      booking_starts_at: input.startsAt,
+      booking_ends_at: input.endsAt,
+      hold_seconds: 90,
+    });
+
+    if (error) throw error;
+
+    const row = data?.[0];
+    if (!row) return null;
+
+    return {
+      id: row.hold_id,
+      leaseToken: row.claim_token,
+      expiresAt: row.expires_at,
+    };
+  }
+
+  async confirmBookingHold(holdId: string, leaseToken: string, engagementId: string): Promise<boolean> {
+    const { data, error } = await this.db.rpc("confirm_booking_hold", {
+      hold_id: holdId,
+      claim_token: leaseToken,
+      linked_engagement_id: engagementId,
+    });
+
+    if (error) throw error;
+    return data === true;
+  }
+
+  async releaseBookingHold(holdId: string, leaseToken: string): Promise<boolean> {
+    const { data, error } = await this.db.rpc("release_booking_hold", {
+      hold_id: holdId,
+      claim_token: leaseToken,
+    });
+
+    if (error) throw error;
+    return data === true;
+  }
+
+  async releaseEngagementHold(engagementId: string): Promise<boolean> {
+    const { data, error } = await this.db.rpc("release_engagement_hold", {
+      linked_engagement_id: engagementId,
+    });
+
+    if (error) throw error;
+    return data === true;
   }
 }

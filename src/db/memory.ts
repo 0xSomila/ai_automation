@@ -12,7 +12,18 @@ import type {
   ReservationLoad,
   Store,
   PractitionerNotice,
+  BookingHold,
+  BookingHoldInput,
 } from "./types.js";
+
+interface MemoryBookingHold extends BookingHold {
+  businessId: string;
+  resource: string;
+  startsAt: string;
+  endsAt: string;
+  status: "held" | "confirmed" | "released" | "expired";
+  engagementId?: string;
+}
 
 // In-memory store for dev and the chat harness.
 export class MemoryStore implements Store {
@@ -21,62 +32,150 @@ export class MemoryStore implements Store {
   private conversations = new Map<string, string>(); // customerId -> conversationId
   private histories = new Map<string, Message[]>();
   private engagements: Engagement[] = [];
+  private bookingHolds = new Map<string, MemoryBookingHold>();
   private seenMessages = new Set<string>();
-  private practitionerNotices = new Map<string, PractitionerNotice & { sent?: boolean; expiresAt: string; availableAt: number; lockedUntil: number }>();
+  private practitionerNotices = new Map<
+    string,
+    PractitionerNotice & {
+      sent?: boolean;
+      expiresAt: string;
+      availableAt: number;
+      lockedUntil: number;
+    }
+  >();
   private dailyKeys = new Set<string>();
 
   constructor(private practitionerRecipients: Record<string, string> = {}) {}
 
-  private queueChange(booking: Engagement, action: string, previousStartsAt?: string): void {
+  private queueChange(
+    booking: Engagement,
+    action: string,
+    previousStartsAt?: string,
+  ): void {
     const recipient = this.practitionerRecipients[booking.businessId];
-    if (!recipient || booking.kind !== "appointment" || !booking.startsAt) return;
+    if (!recipient || booking.kind !== "appointment" || !booking.startsAt)
+      return;
     const id = randomUUID();
     this.practitionerNotices.set(id, {
-      id, businessId: booking.businessId, recipient, kind: "change", leaseToken: "",
-      createdAt: new Date().toISOString(), expiresAt: new Date(Date.now() + 30 * 864e5).toISOString(),
-      availableAt: 0, lockedUntil: 0,
-      payload: { action, reference: booking.reference, service: booking.service, bookingName: booking.bookingName, startsAt: booking.startsAt, previousStartsAt, durationMin: booking.durationMin },
+      id,
+      businessId: booking.businessId,
+      recipient,
+      kind: "change",
+      leaseToken: "",
+      createdAt: new Date().toISOString(),
+      expiresAt: new Date(Date.now() + 30 * 864e5).toISOString(),
+      availableAt: 0,
+      lockedUntil: 0,
+      payload: {
+        action,
+        reference: booking.reference,
+        service: booking.service,
+        bookingName: booking.bookingName,
+        startsAt: booking.startsAt,
+        previousStartsAt,
+        durationMin: booking.durationMin,
+      },
     });
   }
 
-  async dailyAppointments(businessId: string, startISO: string, endISO: string): Promise<Engagement[]> {
-    return this.engagements.filter((booking) => booking.businessId === businessId && booking.kind === "appointment" &&
-      booking.status === "confirmed" && booking.startsAt && Date.parse(booking.startsAt) >= Date.parse(startISO) &&
-      Date.parse(booking.startsAt) < Date.parse(endISO)).sort((a, b) => a.startsAt!.localeCompare(b.startsAt!));
+  async dailyAppointments(
+    businessId: string,
+    startISO: string,
+    endISO: string,
+  ): Promise<Engagement[]> {
+    return this.engagements
+      .filter(
+        (booking) =>
+          booking.businessId === businessId &&
+          booking.kind === "appointment" &&
+          booking.status === "confirmed" &&
+          booking.startsAt &&
+          Date.parse(booking.startsAt) >= Date.parse(startISO) &&
+          Date.parse(booking.startsAt) < Date.parse(endISO),
+      )
+      .sort((a, b) => a.startsAt!.localeCompare(b.startsAt!));
   }
 
-  async enqueuePractitionerDaily(businessId: string, recipient: string, date: string, expiresAt: string, parts: Record<string, unknown>[]): Promise<void> {
-    if ([...this.practitionerNotices.values()].some((notice) => notice.businessId === businessId && notice.kind === "daily" && notice.payload.date === date)) return;
+  async enqueuePractitionerDaily(
+    businessId: string,
+    recipient: string,
+    date: string,
+    expiresAt: string,
+    parts: Record<string, unknown>[],
+  ): Promise<void> {
+    if (
+      [...this.practitionerNotices.values()].some(
+        (notice) =>
+          notice.businessId === businessId &&
+          notice.kind === "daily" &&
+          notice.payload.date === date,
+      )
+    )
+      return;
     for (const [index, payload] of parts.entries()) {
       const key = `${businessId}:${date}:${index}`;
       if (this.dailyKeys.has(key)) continue;
       this.dailyKeys.add(key);
       const id = randomUUID();
-      this.practitionerNotices.set(id, { id, businessId, recipient, kind: "daily", payload,
-        createdAt: new Date().toISOString(), leaseToken: "", expiresAt, availableAt: 0, lockedUntil: 0 });
+      this.practitionerNotices.set(id, {
+        id,
+        businessId,
+        recipient,
+        kind: "daily",
+        payload,
+        createdAt: new Date().toISOString(),
+        leaseToken: "",
+        expiresAt,
+        availableAt: 0,
+        lockedUntil: 0,
+      });
     }
   }
 
-  async claimPractitionerNotice(businessId: string): Promise<PractitionerNotice | null> {
-    if ([...this.practitionerNotices.values()].some((notice) => notice.businessId === businessId && !notice.sent && notice.lockedUntil > Date.now())) return null;
-    const notice = [...this.practitionerNotices.values()].find((entry) => entry.businessId === businessId &&
-      !entry.sent && entry.availableAt <= Date.now() && entry.lockedUntil <= Date.now() && Date.parse(entry.expiresAt) > Date.now());
+  async claimPractitionerNotice(
+    businessId: string,
+  ): Promise<PractitionerNotice | null> {
+    if (
+      [...this.practitionerNotices.values()].some(
+        (notice) =>
+          notice.businessId === businessId &&
+          !notice.sent &&
+          notice.lockedUntil > Date.now(),
+      )
+    )
+      return null;
+    const notice = [...this.practitionerNotices.values()].find(
+      (entry) =>
+        entry.businessId === businessId &&
+        !entry.sent &&
+        entry.availableAt <= Date.now() &&
+        entry.lockedUntil <= Date.now() &&
+        Date.parse(entry.expiresAt) > Date.now(),
+    );
     if (!notice) return null;
     notice.leaseToken = randomUUID();
     notice.lockedUntil = Date.now() + 120_000;
     return { ...notice };
   }
 
-  async finishPractitionerNotice(id: string, leaseToken: string, sent: boolean): Promise<void> {
+  async finishPractitionerNotice(
+    id: string,
+    leaseToken: string,
+    sent: boolean,
+  ): Promise<void> {
     const notice = this.practitionerNotices.get(id);
-    if (!notice || notice.leaseToken !== leaseToken || notice.sent) throw new Error("Notification claim no longer held");
+    if (!notice || notice.leaseToken !== leaseToken || notice.sent)
+      throw new Error("Notification claim no longer held");
     notice.sent = sent;
     notice.lockedUntil = 0;
     notice.leaseToken = "";
     notice.availableAt = sent ? 0 : Date.now() + 60_000;
   }
 
-  async getOrCreateCustomer(_businessId: string, waPhone: string): Promise<Customer> {
+  async getOrCreateCustomer(
+    _businessId: string,
+    waPhone: string,
+  ): Promise<Customer> {
     let c = this.customers.get(waPhone);
     if (!c) {
       c = { id: randomUUID(), waPhone };
@@ -86,7 +185,10 @@ export class MemoryStore implements Store {
     return c;
   }
 
-  async getOrCreateConversation(_businessId: string, customerId: string): Promise<string> {
+  async getOrCreateConversation(
+    _businessId: string,
+    customerId: string,
+  ): Promise<string> {
     let id = this.conversations.get(customerId);
     if (!id) {
       id = randomUUID();
@@ -113,13 +215,92 @@ export class MemoryStore implements Store {
     return full;
   }
 
-  async claimMessage(_businessId: string, providerMessageId: string): Promise<boolean> {
+  async claimBookingHold(input: BookingHoldInput): Promise<BookingHold | null> {
+    const now = Date.now();
+    for (const hold of this.bookingHolds.values()) {
+      if (hold.status === "held" && Date.parse(hold.expiresAt) <= now) {
+        hold.status = "expired";
+      }
+    }
+    const startsAt = Date.parse(input.startsAt);
+    const endsAt = Date.parse(input.endsAt);
+    if (!Number.isFinite(startsAt) || !Number.isFinite(endsAt) || endsAt <= startsAt) {
+      return null;
+    }
+    const overlaps = [...this.bookingHolds.values()].some(
+      (hold) =>
+        hold.businessId === input.businessId &&
+        hold.resource === input.resource &&
+        (hold.status === "held" || hold.status === "confirmed") &&
+        startsAt < Date.parse(hold.endsAt) &&
+        endsAt > Date.parse(hold.startsAt),
+    );
+    if (overlaps) return null;
+
+    const id = randomUUID();
+    const leaseToken = randomUUID();
+    const expiresAt = new Date(now + 90_000).toISOString();
+    this.bookingHolds.set(id, {
+      id,
+      leaseToken,
+      expiresAt,
+      businessId: input.businessId,
+      resource: input.resource,
+      startsAt: input.startsAt,
+      endsAt: input.endsAt,
+      status: "held",
+    });
+    return { id, leaseToken, expiresAt };
+  }
+
+  async confirmBookingHold(
+    holdId: string,
+    leaseToken: string,
+    engagementId: string,
+  ): Promise<boolean> {
+    const hold = this.bookingHolds.get(holdId);
+    if (
+      !hold ||
+      hold.leaseToken !== leaseToken ||
+      hold.status !== "held" ||
+      Date.parse(hold.expiresAt) <= Date.now()
+    )
+      return false;
+    hold.status = "confirmed";
+    hold.engagementId = engagementId;
+    return true;
+  }
+
+  async releaseBookingHold(holdId: string, leaseToken: string): Promise<boolean> {
+    const hold = this.bookingHolds.get(holdId);
+    if (!hold || hold.leaseToken !== leaseToken || hold.status !== "held") return false;
+    hold.status = "released";
+    return true;
+  }
+
+  async releaseEngagementHold(engagementId: string): Promise<boolean> {
+    const hold = [...this.bookingHolds.values()].find(
+      (candidate) =>
+        candidate.engagementId === engagementId && candidate.status === "confirmed",
+    );
+    if (!hold) return false;
+    hold.status = "released";
+    return true;
+  }
+
+  async claimMessage(
+    _businessId: string,
+    providerMessageId: string,
+  ): Promise<boolean> {
     if (this.seenMessages.has(providerMessageId)) return false;
     this.seenMessages.add(providerMessageId);
     return true;
   }
 
-  async dueReminders(nowISO: string, windowHours: number): Promise<DueReminder[]> {
+  async dueReminders(
+    nowISO: string,
+    windowHours: number,
+  ): Promise<DueReminder[]> {
     const now = Date.parse(nowISO);
     const until = now + windowHours * 36e5;
     const out: DueReminder[] = [];
@@ -152,27 +333,44 @@ export class MemoryStore implements Store {
     reference: string,
   ): Promise<Engagement | null> {
     return (
-      this.engagements.find((e) => e.businessId === businessId && e.reference === reference) ?? null
+      this.engagements.find(
+        (e) => e.businessId === businessId && e.reference === reference,
+      ) ?? null
     );
   }
 
-  async upcomingBookings(businessId: string, customerId: string, nowISO: string): Promise<Engagement[]> {
+  async upcomingBookings(
+    businessId: string,
+    customerId: string,
+    nowISO: string,
+  ): Promise<Engagement[]> {
     const now = Date.parse(nowISO);
-    return this.engagements.filter((booking) =>
-      booking.businessId === businessId && booking.customerId === customerId &&
-      booking.status === "confirmed" && (booking.kind === "appointment" || booking.kind === "reservation") &&
-      booking.startsAt && Date.parse(booking.startsAt) >= now,
-    ).sort((a, b) => Date.parse(a.startsAt!) - Date.parse(b.startsAt!));
+    return this.engagements
+      .filter(
+        (booking) =>
+          booking.businessId === businessId &&
+          booking.customerId === customerId &&
+          booking.status === "confirmed" &&
+          (booking.kind === "appointment" || booking.kind === "reservation") &&
+          booking.startsAt &&
+          Date.parse(booking.startsAt) >= now,
+      )
+      .sort((a, b) => Date.parse(a.startsAt!) - Date.parse(b.startsAt!));
   }
 
-  async updateEngagement(id: string, patch: Partial<Engagement>): Promise<void> {
+  async updateEngagement(
+    id: string,
+    patch: Partial<Engagement>,
+  ): Promise<void> {
     const e = this.engagements.find((x) => x.id === id);
     if (!e) return;
     const previous = { ...e };
     Object.assign(e, patch);
     if (previous.status !== "confirmed") return;
-    if (e.status === "cancelled") this.queueChange(e, "Cancelled", previous.startsAt);
-    else if (e.status === "confirmed" && e.startsAt !== previous.startsAt) this.queueChange(e, "Rescheduled", previous.startsAt);
+    if (e.status === "cancelled")
+      this.queueChange(e, "Cancelled", previous.startsAt);
+    else if (e.status === "confirmed" && e.startsAt !== previous.startsAt)
+      this.queueChange(e, "Rescheduled", previous.startsAt);
   }
 
   private toDueMessage(e: Engagement): DueMessage | null {
@@ -208,20 +406,30 @@ export class MemoryStore implements Store {
     if (e) e.followupSentAt = atISO;
   }
 
-  async dueReactivations(nowISO: string, dormantDays: number): Promise<DueReactivation[]> {
+  async dueReactivations(
+    nowISO: string,
+    dormantDays: number,
+  ): Promise<DueReactivation[]> {
     const now = Date.parse(nowISO);
     const cutoff = now - dormantDays * 864e5;
     const out: DueReactivation[] = [];
     for (const customer of this.customersById.values()) {
       const theirs = this.engagements.filter(
-        (e) => e.customerId === customer.id && e.startsAt && e.status !== "cancelled",
+        (e) =>
+          e.customerId === customer.id &&
+          e.startsAt &&
+          e.status !== "cancelled",
       );
       if (theirs.length === 0) continue;
       const times = theirs.map((e) => Date.parse(e.startsAt!));
       const last = Math.max(...times);
       const hasFuture = times.some((t) => t > now);
       if (hasFuture || last >= cutoff) continue;
-      if (customer.reactivatedAt && Date.parse(customer.reactivatedAt) >= cutoff) continue;
+      if (
+        customer.reactivatedAt &&
+        Date.parse(customer.reactivatedAt) >= cutoff
+      )
+        continue;
       out.push({
         businessId: theirs[0].businessId,
         customerId: customer.id,
@@ -241,7 +449,8 @@ export class MemoryStore implements Store {
     const now = Date.parse(nowISO);
     const out: DueWaitlist[] = [];
     for (const e of this.engagements) {
-      if (e.status !== "waitlist" || e.waitlistNotifiedAt || !e.startsAt) continue;
+      if (e.status !== "waitlist" || e.waitlistNotifiedAt || !e.startsAt)
+        continue;
       if (Date.parse(e.startsAt) < now) continue; // past preference, skip
       const customer = this.customersById.get(e.customerId);
       if (!customer) continue;
@@ -257,12 +466,18 @@ export class MemoryStore implements Store {
     return out;
   }
 
-  async markWaitlistNotified(engagementId: string, atISO: string): Promise<void> {
+  async markWaitlistNotified(
+    engagementId: string,
+    atISO: string,
+  ): Promise<void> {
     const e = this.engagements.find((x) => x.id === engagementId);
     if (e) e.waitlistNotifiedAt = atISO;
   }
 
-  async reservationsOn(businessId: string, dateISO: string): Promise<ReservationLoad[]> {
+  async reservationsOn(
+    businessId: string,
+    dateISO: string,
+  ): Promise<ReservationLoad[]> {
     return this.engagements
       .filter(
         (e) =>
@@ -271,12 +486,20 @@ export class MemoryStore implements Store {
           e.status === "confirmed" &&
           e.startsAt?.startsWith(dateISO),
       )
-      .map((e) => ({ startsAt: e.startsAt!, party: e.party ?? 1, durationMin: e.durationMin }));
+      .map((e) => ({
+        startsAt: e.startsAt!,
+        party: e.party ?? 1,
+        durationMin: e.durationMin,
+      }));
   }
 
   private cronRuns: CronRun[] = [];
 
-  async recordCronRun(job: string, result: CronRunResult, atISO: string): Promise<void> {
+  async recordCronRun(
+    job: string,
+    result: CronRunResult,
+    atISO: string,
+  ): Promise<void> {
     this.cronRuns.unshift({ job, ...result, ranAt: atISO });
   }
 
